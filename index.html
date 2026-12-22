@@ -116,11 +116,11 @@ const SFX = {
 /* ---------- game data ---------- */
 const ST = { TITLE: 0, PLAY: 1, PAUSE: 2, WIN: 3, LOSE: 4 };
 const PTYPES = [
-  { id: 'sunflower', name: 'Sunflower',  cost: 50,  cd: 7,  hp: 300 },
-  { id: 'peashooter', name: 'Peashooter', cost: 100, cd: 7,  hp: 300 },
-  { id: 'snowpea',   name: 'Snow Pea',   cost: 175, cd: 7,  hp: 300 },
-  { id: 'wallnut',   name: 'Wall-Nut',   cost: 50,  cd: 20, hp: 1200 },
-  { id: 'cherry',    name: 'Cherry Bomb', cost: 150, cd: 30, hp: 300 }
+  { id: 'sunflower', name: 'Sunflower',  cost: 50,  cd: 7,  hp: 300,  desc: 'Makes 25 sun every 14 seconds' },
+  { id: 'peashooter', name: 'Peashooter', cost: 100, cd: 7,  hp: 300,  desc: 'Shoots peas at zombies in its lane' },
+  { id: 'snowpea',   name: 'Snow Pea',   cost: 175, cd: 7,  hp: 300,  desc: 'Frozen peas slow zombies down' },
+  { id: 'wallnut',   name: 'Wall-Nut',   cost: 50,  cd: 20, hp: 1200, desc: 'Tough shell that blocks zombies' },
+  { id: 'cherry',    name: 'Cherry Bomb', cost: 150, cd: 30, hp: 300,  desc: 'Blows up nearby zombies instantly' }
 ];
 const ZT = {
   basic:  { hp: 200,  spd: 1.0 },
@@ -146,6 +146,10 @@ let skyT = 5, waveIdx = 0, spawnQ = [];
 let bannerT = 0, shakeT = 0, shakeMag = 0;
 let mouse = { x: -999, y: -999 };
 let hoverCell = null;
+let sunPopT = 0, hintT = 0, helpOpen = false, waveBanner = null;
+const clouds = [
+  { x: 120, y: 46, s: 1.0, v: 11 }, { x: 520, y: 74, s: 0.7, v: 17 }, { x: 830, y: 34, s: 1.25, v: 8 }
+];
 
 function reset() {
   sun = 50; elapsed = 0;
@@ -156,6 +160,7 @@ function reset() {
   selected = -1; shovelOn = false;
   skyT = 5; waveIdx = 0; spawnQ = [];
   bannerT = 0; shakeT = 0; shakeMag = 0;
+  sunPopT = 0; hintT = 12; helpOpen = false; waveBanner = null;
 }
 function startGame() { reset(); state = ST.PLAY; }
 
@@ -172,6 +177,10 @@ function pickType(i, huge) {
 function startWave(i) {
   const wv = WAVES[i];
   if (wv.huge) { bannerT = 3.4; SFX.horn(); }
+  waveBanner = {
+    txt: wv.huge ? 'HUGE WAVE!' : (i === WAVES.length - 1 ? 'FINAL WAVE' : 'WAVE ' + (i + 1)),
+    t: 2.6, max: 2.6
+  };
   let first = !!wv.huge;
   for (let k = 0; k < wv.n; k++) {
     spawnQ.push({
@@ -237,7 +246,7 @@ function placePlant(idx, c, r) {
     id: t.id, col: c, row: r, hp: t.hp, maxHp: t.hp,
     seed: Math.random() * 10,
     timer: t.id === 'sunflower' ? 7 : 0.3,
-    recoil: 0, muzzle: 0, fuse: 1
+    recoil: 0, muzzle: 0, fuse: 1, hurtT: 0
   });
   sun -= t.cost;
   cooldowns[idx] = t.cd;
@@ -268,6 +277,7 @@ function update(dt) {
     const p = plants[i];
     if (p.recoil > 0) p.recoil = Math.max(0, p.recoil - dt);
     if (p.muzzle > 0) p.muzzle = Math.max(0, p.muzzle - dt);
+    if (p.hurtT > 0) p.hurtT = Math.max(0, p.hurtT - dt);
     if (p.id === 'sunflower') {
       p.timer -= dt;
       if (p.timer <= 0) {
@@ -322,6 +332,7 @@ function update(dt) {
     if (meal) {
       z.eating = true;
       meal.hp -= 90 * dt;
+      meal.hurtT = 0.25;
       z.chompT -= dt;
       if (z.chompT <= 0) { z.chompT = 0.55; SFX.chomp(); }
       z.animT += dt * 2;
@@ -332,7 +343,7 @@ function update(dt) {
     }
     if (z.x <= GRIDX + 8) {
       const m = mowers[z.row];
-      if (!m.used) { m.used = true; m.active = true; SFX.whir(); }
+      if (!m.used) { m.used = true; m.active = true; SFX.whir(); shakeT = 0.3; shakeMag = 5; }
       else if (z.x <= GRIDX - 34) { state = ST.LOSE; SFX.lose(); }
     }
   }
@@ -369,6 +380,7 @@ function update(dt) {
       s.x += s.fx; s.y += s.fy;
       if (Math.abs(s.x - 46) < 12 && Math.abs(s.y - 42) < 12) {
         sun += 25;
+        sunPopT = 0.35;
         popup(74, 62, '+25', '#ffe14a');
         suns.splice(i, 1);
       }
@@ -379,6 +391,11 @@ function update(dt) {
   for (const m of mowers) {
     if (!m.active) continue;
     m.x += 380 * dt;
+    if (Math.random() < dt * 40) {
+      parts.push({ x: m.x + rand(-14, 6), y: cellY(m.row) + 22,
+        vx: rand(20, 90), vy: rand(-130, -40), life: rand(0.3, 0.6), max: 0.6,
+        r: rand(1.5, 3), col: Math.random() < 0.5 ? '#6fbf3a' : '#9ad056', grav: 380 });
+    }
     for (const z of zombies) {
       if (!z.dying && z.row === m.row && Math.abs(z.x - m.x) < 48) {
         z.dying = true; z.deadT = 0;
@@ -406,6 +423,9 @@ function update(dt) {
   }
   if (bannerT > 0) bannerT -= dt;
   if (shakeT > 0) shakeT -= dt;
+  if (sunPopT > 0) sunPopT = Math.max(0, sunPopT - dt);
+  if (hintT > 0) hintT -= dt;
+  if (waveBanner) { waveBanner.t -= dt; if (waveBanner.t <= 0) waveBanner = null; }
 
   // win check: all waves spawned and every zombie down
   if (waveIdx >= WAVES.length && spawnQ.length === 0 && !zombies.some(z => !z.dying)) {
@@ -595,7 +615,8 @@ function drawWallnut(x, y, p) {
   const stage = frac > 0.66 ? 0 : (frac > 0.33 ? 1 : 2);
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(Math.sin(t * 2.2) * 0.03);
+  const wob = (p && p.hurtT > 0) ? Math.sin(t * 34) * 0.11 * (p.hurtT / 0.25) : 0;
+  ctx.rotate(Math.sin(t * 2.2) * 0.03 + wob);
   const g1 = ctx.createRadialGradient(-6, -10, 4, 0, 0, 28);
   g1.addColorStop(0, '#f0d9a0'); g1.addColorStop(1, '#a9743a');
   ctx.fillStyle = g1; ctx.strokeStyle = '#5f3d16'; ctx.lineWidth = 2.5;
@@ -682,6 +703,7 @@ function drawZombie(z) {
   const walk = Math.sin(z.animT * 6);
   const bob = z.eating ? 0 : Math.abs(walk) * 2.5;
   ctx.translate(0, -bob);
+  if (!z.eating && !z.dying) ctx.rotate(walk * 0.035);
   ctx.lineCap = 'round';
   // legs + shoes
   ctx.strokeStyle = C('#454f5a'); ctx.lineWidth = 7;
@@ -800,7 +822,8 @@ function drawPea(pe) {
 function drawMower(m) {
   const y = cellY(m.row) + 20;
   ctx.save();
-  ctx.translate(m.x, y);
+  const shim = (!m.active && !m.used) ? 0.7 : (m.active ? 1.5 : 0);
+  ctx.translate(m.x + (shim ? rand(-shim, shim) : 0), y + (shim ? rand(-shim * 0.6, shim * 0.6) : 0));
   ctx.strokeStyle = '#5a646e'; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(10, -8); ctx.lineTo(24, -26); ctx.stroke();
   const bg = ctx.createLinearGradient(0, -16, 0, 6);
@@ -837,7 +860,8 @@ function drawSuns() {
     const fade = (s.state === 'idle' && s.life < 2) ? clamp(s.life / 2, 0.2, 1) : 1;
     ctx.save();
     ctx.globalAlpha = fade;
-    drawSunShape(s.x, s.y + bob, s.state === 'fly' ? 14 : 17, time + s.seed);
+    const pulse = s.state === 'fall' ? 1 + 0.1 * Math.sin(time * 6 + s.seed) : 1;
+    drawSunShape(s.x, s.y + bob, (s.state === 'fly' ? 14 : 17) * pulse, time + s.seed);
     ctx.restore();
   }
 }
@@ -891,26 +915,40 @@ function drawPlantId(id, x, y, d) {
 }
 const dummyPlant = s => ({ seed: s, hp: 1, maxHp: 1, fuse: 1, recoil: 0, muzzle: 0 });
 
+function cardHover(i) {
+  return mouse.x >= 96 + i * 68 && mouse.x <= 96 + i * 68 + 64 && mouse.y >= 4 && mouse.y <= 92;
+}
 function drawCard(i) {
   const x = 96 + i * 68, y = 10, w = 64, h = 78;
   const t = PTYPES[i];
+  const hov = cardHover(i) && state === ST.PLAY && !helpOpen;
+  ctx.save();
+  if (hov) {
+    ctx.translate(0, -3);
+    ctx.shadowColor = 'rgba(255,225,74,0.9)';
+    ctx.shadowBlur = 14;
+  }
   ctx.fillStyle = '#d8c690';
   rr(x, y, w, h, 7); ctx.fill();
-  ctx.strokeStyle = '#7a5c30'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = hov ? '#ffe14a' : '#7a5c30'; ctx.lineWidth = 2; ctx.stroke();
   // plant portrait (clipped)
   ctx.save();
-  rr(x + 2, y + 2, w - 4, h - 4, 6); ctx.clip();
+  rr(x + 2, y + 2, w - 4, h - 22, 6); ctx.clip();
   inCard = true;
-  ctx.translate(x + 32, y + 42);
-  ctx.scale(0.62, 0.62);
+  ctx.translate(x + 32, y + 36);
+  ctx.scale(0.55, 0.55);
   drawPlantId(t.id, 0, 0, dummyPlant(i * 1.7));
   inCard = false;
   ctx.restore();
-  // cost label
+  // name + cost labels
   ctx.textAlign = 'center';
-  ctx.font = 'bold 13px ' + FONT;
+  ctx.font = 'bold 9px ' + FONT;
   ctx.fillStyle = '#2e2410';
-  ctx.fillText(String(t.cost), x + w / 2, y + h - 5);
+  ctx.fillText(t.name.toUpperCase(), x + w / 2, y + h - 15);
+  ctx.font = 'bold 12px ' + FONT;
+  ctx.fillStyle = sun >= t.cost ? '#2e2410' : '#8a2020';
+  ctx.fillText(t.cost + ' sun', x + w / 2, y + h - 4);
   // downward-sweeping cooldown shade
   if (cooldowns[i] > 0) {
     const f = cooldowns[i] / t.cd;
@@ -939,21 +977,37 @@ function drawSeedBank() {
   for (let i = 0; i < 4; i++) {
     ctx.beginPath(); ctx.moveTo(12, 22 + i * 18); ctx.lineTo(520, 20 + i * 18); ctx.stroke();
   }
-  // sun counter with glowing icon
+  // sun counter with glowing icon (pops on gain)
+  const pop = 1 + (sunPopT > 0 ? Math.sin((1 - sunPopT / 0.35) * Math.PI) * 0.3 : 0);
+  ctx.save();
+  ctx.translate(46, 40); ctx.scale(pop, pop); ctx.translate(-46, -40);
   drawSunShape(46, 40, 16, time);
+  ctx.restore();
   ctx.textAlign = 'center';
+  ctx.font = 'bold 11px ' + FONT;
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = 3;
+  ctx.strokeText('SUN', 46, 66);
+  ctx.fillStyle = '#ffd23e';
+  ctx.fillText('SUN', 46, 66);
+  ctx.save();
+  ctx.translate(46, 84); ctx.scale(pop, pop);
   ctx.font = 'bold 17px ' + FONT;
   ctx.strokeStyle = 'rgba(0,0,0,0.7)'; ctx.lineWidth = 3;
-  ctx.strokeText(String(sun), 46, 84);
+  ctx.strokeText(String(sun), 0, 0);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(String(sun), 46, 84);
+  ctx.fillText(String(sun), 0, 0);
+  ctx.restore();
   // cards
   for (let i = 0; i < 5; i++) drawCard(i);
   // shovel button
   const sx = 444, sy = 10;
-  ctx.fillStyle = shovelOn ? '#a97b46' : '#7a5230';
+  const shovHov = mouse.x >= sx && mouse.x <= sx + 64 && mouse.y >= sy && mouse.y <= sy + 78 && state === ST.PLAY && !helpOpen;
+  ctx.save();
+  if (shovHov && !shovelOn) { ctx.translate(0, -3); ctx.shadowColor = 'rgba(255,225,74,0.9)'; ctx.shadowBlur = 14; }
+  ctx.fillStyle = shovelOn ? '#a97b46' : (shovHov ? '#8f6238' : '#7a5230');
   rr(sx, sy, 64, 78, 7); ctx.fill();
-  ctx.strokeStyle = '#3f2712'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = (shovHov || shovelOn) ? '#ffe14a' : '#3f2712'; ctx.lineWidth = 2; ctx.stroke();
   ctx.strokeStyle = '#c9a06a'; ctx.lineWidth = 5; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(sx + 32, sy + 20); ctx.lineTo(sx + 32, sy + 48); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(sx + 24, sy + 18); ctx.lineTo(sx + 40, sy + 18); ctx.stroke();
@@ -962,13 +1016,35 @@ function drawSeedBank() {
   ctx.moveTo(sx + 22, sy + 48); ctx.lineTo(sx + 42, sy + 48);
   ctx.lineTo(sx + 38, sy + 66); ctx.lineTo(sx + 26, sy + 66);
   ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 9px ' + FONT;
+  ctx.fillStyle = '#f0e2c0';
+  ctx.fillText('SHOVEL', sx + 32, sy + 76);
   if (shovelOn) {
     ctx.strokeStyle = '#ffe14a'; ctx.lineWidth = 3;
     rr(sx - 2, sy - 2, 68, 82, 9); ctx.stroke();
   }
+  ctx.restore();
+  // hover tooltip panel
+  let tip = null;
+  for (let i = 0; i < 5; i++) if (cardHover(i)) {
+    tip = { title: PTYPES[i].name,
+      line1: 'Cost: ' + PTYPES[i].cost + ' sun    Cooldown: ' + PTYPES[i].cd + 's',
+      line2: PTYPES[i].desc };
+  }
+  if (!tip && shovHov) tip = { title: 'Shovel', line1: 'Tool — no sun cost', line2: 'Click a planted tile to dig the plant up' };
+  if (tip) drawTooltip(tip);
 }
 
 function drawTopButtons() {
+  // help "?" button
+  ctx.fillStyle = helpOpen ? '#8ee04e' : 'rgba(60,40,20,0.85)';
+  rr(W - 148, 12, 40, 40, 8); ctx.fill();
+  ctx.strokeStyle = '#3f2712'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 26px ' + FONT;
+  ctx.fillStyle = '#ffe14a';
+  ctx.fillText('?', W - 128, 41);
   // pause
   ctx.fillStyle = 'rgba(60,40,20,0.85)';
   rr(W - 100, 12, 40, 40, 8); ctx.fill();
@@ -1006,6 +1082,12 @@ function drawTopButtons() {
 
 function drawWaveBar() {
   const x0 = 200, y0 = 606, w = 780, h = 14;
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 13px ' + FONT;
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 3;
+  ctx.strokeText('PROGRESS', 138, y0 + 12);
+  ctx.fillStyle = '#d9d3b8';
+  ctx.fillText('PROGRESS', 138, y0 + 12);
   ctx.fillStyle = 'rgba(10,18,6,0.8)';
   rr(x0 - 6, y0 - 6, w + 12, h + 12, 10); ctx.fill();
   ctx.fillStyle = '#31421f';
@@ -1038,7 +1120,7 @@ function drawWaveBar() {
 }
 
 function drawBanner() {
-  if (bannerT <= 0) return;
+  if (bannerT > 0) {
   const a = clamp(bannerT / 0.5, 0, 1) * (0.7 + 0.3 * Math.sin(time * 10));
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.fillRect(0, 255, W, 80);
@@ -1050,6 +1132,99 @@ function drawBanner() {
   ctx.strokeText('A HUGE WAVE OF ZOMBIES IS APPROACHING!', W / 2, 305);
   ctx.fillStyle = '#ff2a1a';
   ctx.fillText('A HUGE WAVE OF ZOMBIES IS APPROACHING!', W / 2, 305);
+  ctx.restore();
+  }
+  if (waveBanner) {
+    const wb = waveBanner;
+    const k = wb.t / wb.max;
+    const inK = clamp((wb.max - wb.t) / 0.35, 0, 1);
+    const ease = 1 - Math.pow(1 - inK, 3);
+    const alpha = clamp(Math.min(k / 0.25, inK), 0, 1);
+    const slide = (1 - ease) * 420;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 40px ' + FONT;
+    const bx = W / 2 + slide;
+    ctx.strokeStyle = '#1a2a08'; ctx.lineWidth = 7;
+    ctx.strokeText(wb.txt, bx, 300);
+    ctx.fillStyle = (wb.txt === 'FINAL WAVE' || wb.txt === 'HUGE WAVE!') ? '#ff5a3a' : '#ffe14a';
+    ctx.fillText(wb.txt, bx, 300);
+    ctx.restore();
+  }
+}
+
+function drawTooltip(tip) {
+  const w = 340, h = 76;
+  const x = clamp(mouse.x - w / 2, 8, W - w - 8);
+  const y = 100;
+  ctx.save();
+  ctx.fillStyle = 'rgba(20,14,4,0.93)';
+  rr(x, y, w, h, 10); ctx.fill();
+  ctx.strokeStyle = '#ffd23e'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 16px ' + FONT;
+  ctx.fillStyle = '#ffe14a';
+  ctx.fillText(tip.title, x + 14, y + 24);
+  ctx.font = '13px ' + FONT;
+  ctx.fillStyle = '#e8d9b0';
+  ctx.fillText(tip.line1, x + 14, y + 45);
+  ctx.fillText(tip.line2, x + 14, y + 63);
+  ctx.restore();
+}
+
+const HELP_LINES = [
+  'Click a seed card at the top, then click a lawn tile to plant.',
+  'Click falling suns to collect them — sun pays for plants.',
+  'Sunflowers make sun. Peashooters and Snow Peas shoot zombies.',
+  'Wall-Nuts block. Cherry Bombs explode. Shovel digs plants up.',
+  "Don't let zombies reach your house — mowers are the last line!",
+  'Keys:  P = pause    M = mute    Esc = cancel selection'
+];
+function drawHelpPanel(x, y, w, h, big) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(28,20,6,0.95)';
+  rr(x, y, w, h, 14); ctx.fill();
+  ctx.strokeStyle = '#ffd23e'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold ' + (big ? 30 : 22) + 'px ' + FONT;
+  ctx.fillStyle = '#ffe14a';
+  ctx.fillText('HOW TO PLAY', x + w / 2, y + (big ? 42 : 32));
+  ctx.textAlign = 'left';
+  ctx.font = (big ? 17 : 14) + 'px ' + FONT;
+  ctx.fillStyle = '#f0e6cc';
+  let ly = y + (big ? 82 : 62);
+  for (const ln of HELP_LINES) {
+    ctx.fillText('\u2022  ' + ln, x + 26, ly);
+    ly += big ? 40 : 30;
+  }
+  if (big) {
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 15px ' + FONT;
+    ctx.fillStyle = '#9ee04e';
+    ctx.fillText('Click anywhere or press ? to close', x + w / 2, y + h - 18);
+  }
+  ctx.restore();
+}
+function drawHelp() {
+  ctx.fillStyle = 'rgba(0,0,0,0.66)';
+  ctx.fillRect(0, 0, W, H);
+  drawHelpPanel(170, 80, 660, 460, true);
+}
+function drawHint() {
+  if (hintT <= 0 || state !== ST.PLAY || helpOpen) return;
+  const a = clamp(hintT / 1.5, 0, 1);
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = 'bold 17px ' + FONT;
+  const txt = 'Collect sun! Pick a seed card, then click a lawn tile.';
+  const tw = ctx.measureText(txt).width;
+  ctx.fillStyle = 'rgba(20,14,4,0.8)';
+  rr(W / 2 - tw / 2 - 16, 566, tw + 32, 30, 15); ctx.fill();
+  ctx.strokeStyle = '#ffd23e'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffe9a0';
+  ctx.fillText(txt, W / 2, 587);
   ctx.restore();
 }
 
@@ -1069,8 +1244,24 @@ function drawButton(x, y, w, h, label) {
   ctx.fillText(label, x + w / 2, y + h / 2 + 10);
 }
 
+function drawClouds() {
+  for (const cl of clouds) {
+    const cx = ((cl.x + time * cl.v) % (W + 260)) - 130;
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(cx, cl.y, 46 * cl.s, 15 * cl.s, 0, 0, TAU);
+    ctx.ellipse(cx + 30 * cl.s, cl.y + 4 * cl.s, 32 * cl.s, 12 * cl.s, 0, 0, TAU);
+    ctx.ellipse(cx - 32 * cl.s, cl.y + 5 * cl.s, 28 * cl.s, 11 * cl.s, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 function drawTitle() {
   ctx.drawImage(lawnCv, 0, 0, W, H);
+  drawClouds();
   const deco = [
     ['sunflower', 1, 1], ['peashooter', 3, 2], ['snowpea', 2, 3],
     ['wallnut', 5, 1], ['cherry', 4, 3], ['sunflower', 6, 4], ['peashooter', 7, 0]
@@ -1110,6 +1301,7 @@ function drawTitle() {
   ctx.fillStyle = zg;
   ctx.fillText('ZOMBIES', 500, 318);
   drawButton(410, 392, 180, 58, 'PLAY');
+  drawHelpPanel(250, 462, 500, 152, false);
 }
 
 function drawEnd(win) {
@@ -1178,6 +1370,8 @@ function render() {
   drawTopButtons();
   drawWaveBar();
   drawBanner();
+  drawHint();
+  if (helpOpen) drawHelp();
   if (state === ST.PAUSE) drawPause();
   else if (state === ST.WIN) drawEnd(true);
   else if (state === ST.LOSE) drawEnd(false);
@@ -1214,11 +1408,14 @@ canvas.addEventListener('pointerdown', e => {
     return;
   }
   if (state === ST.PAUSE) {
-    if (inRect(p, W - 100, 12, 40, 40)) state = ST.PLAY;
+    if (inRect(p, W - 148, 12, 40, 40)) helpOpen = !helpOpen;
+    else if (inRect(p, W - 100, 12, 40, 40)) state = ST.PLAY;
     else if (inRect(p, W - 52, 12, 40, 40)) muted = !muted;
     return;
   }
   // PLAY state
+  if (inRect(p, W - 148, 12, 40, 40)) { helpOpen = !helpOpen; return; }
+  if (helpOpen) return;
   if (inRect(p, W - 100, 12, 40, 40)) { state = ST.PAUSE; return; }
   if (inRect(p, W - 52, 12, 40, 40)) { muted = !muted; return; }
   // collect suns first (generous 48px hitbox)
@@ -1272,7 +1469,8 @@ window.addEventListener('keydown', e => {
     if (state === ST.PLAY) state = ST.PAUSE;
     else if (state === ST.PAUSE) state = ST.PLAY;
   }
-  if (e.key === 'Escape') { selected = -1; shovelOn = false; }
+  if (e.key === 'Escape') { if (helpOpen) helpOpen = false; else { selected = -1; shovelOn = false; } }
+  if (e.key === '?' || e.key === 'h' || e.key === 'H') { if (state === ST.PLAY || state === ST.PAUSE) helpOpen = !helpOpen; }
   if (e.key === 'm' || e.key === 'M') muted = !muted;
 });
 
@@ -1287,7 +1485,7 @@ function loop(ts) {
   last = ts;
   dt = Math.min(dt, 0.05);
   time += dt;
-  if (state === ST.PLAY) update(dt);
+  if (state === ST.PLAY && !helpOpen) update(dt);
   render();
 }
 buildLawn();
